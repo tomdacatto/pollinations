@@ -10,6 +10,9 @@ import {
     CopyButton,
     CopyStateIcon,
     cn,
+    DRAWER_EDGE_PX,
+    drawerPanelStyle,
+    drawerScrimStyle,
     InlineLink,
     McpIcon,
     MenuIcon,
@@ -17,6 +20,7 @@ import {
     RocketIcon,
     ScrollArea,
     TerminalIcon,
+    useDrawerSwipe,
     useScrollLock,
     WalletIcon,
 } from "@pollinations/ui";
@@ -91,6 +95,7 @@ export const DashboardShell: FC<DashboardShellProps> = ({
 }) => {
     const [isDrawerOpen, setIsDrawerOpen] = useState(false);
     const drawerRef = useRef<HTMLDivElement>(null);
+    const panelRef = useRef<HTMLDivElement>(null);
     const menuButtonRef = useRef<HTMLButtonElement>(null);
     const mainScrollRef = useRef<HTMLDivElement>(null);
     const location = useRouterState({ select: (state) => state.location });
@@ -104,17 +109,6 @@ export const DashboardShell: FC<DashboardShellProps> = ({
             ? location.hash
             : "";
 
-    useDashboardShellBodyClass();
-    useScrollLock(isDrawerOpen);
-
-    useEffect(() => {
-        // The root keeps the staging title across sign-in and dashboard loads.
-        if (config.isolatedStaging) return;
-        const meta = pageMeta(location.pathname);
-        if (!meta) return;
-        document.title = meta.title;
-    }, [location.pathname]);
-
     const closeDrawer = useCallback(() => {
         const activeElement = document.activeElement;
         if (
@@ -126,6 +120,30 @@ export const DashboardShell: FC<DashboardShellProps> = ({
 
         setIsDrawerOpen(false);
     }, []);
+
+    // `lg` is 1024px: below that the rail is the off-canvas drawer.
+    const swipe = useDrawerSwipe({
+        media: "(max-width: 1023px)",
+        open: isDrawerOpen,
+        onOpenChange: (next) => {
+            if (next) setIsDrawerOpen(true);
+            else closeDrawer();
+        },
+        side: "left",
+        panelRef,
+    });
+    const revealed = isDrawerOpen || swipe.visual != null;
+
+    useDashboardShellBodyClass();
+    useScrollLock(revealed);
+
+    useEffect(() => {
+        // The root keeps the staging title across sign-in and dashboard loads.
+        if (config.isolatedStaging) return;
+        const meta = pageMeta(location.pathname);
+        if (!meta) return;
+        document.title = meta.title;
+    }, [location.pathname]);
 
     useEffect(() => {
         if (!isDrawerOpen) return;
@@ -176,32 +194,59 @@ export const DashboardShell: FC<DashboardShellProps> = ({
 
     return (
         <div className="flex h-dvh overflow-hidden bg-app-bg text-theme-text-strong">
+            {swipe.mobile && !revealed && (
+                // Under the menu button (z-30). Only this strip claims the
+                // edge; the rest of the screen keeps scroll, selection, and
+                // the browser back-swipe. Vertical pans still scroll.
+                <div
+                    aria-hidden="true"
+                    className="fixed inset-y-0 left-0 z-20 touch-pan-y lg:hidden"
+                    style={{ width: DRAWER_EDGE_PX }}
+                    onPointerDown={(event) =>
+                        swipe.onPointerDown(event, "edge")
+                    }
+                />
+            )}
             <div className="hidden lg:block">{rail}</div>
             <div
                 ref={drawerRef}
                 className={cn(
-                    "fixed inset-0 z-40 transition-[visibility] lg:hidden",
-                    isDrawerOpen
+                    "fixed inset-0 z-40 transition-[visibility] lg:hidden motion-reduce:delay-0",
+                    revealed
                         ? "pointer-events-auto visible delay-0"
                         : "pointer-events-none invisible delay-[420ms]",
                 )}
-                aria-hidden={!isDrawerOpen}
-                inert={!isDrawerOpen}
+                aria-hidden={!revealed}
+                inert={!revealed}
             >
                 <button
                     type="button"
                     className={cn(
                         "absolute inset-0 bg-black/40 transition-opacity ease-out",
-                        "duration-[420ms]",
+                        "duration-[420ms] motion-reduce:duration-0",
                         isDrawerOpen ? "opacity-100" : "opacity-0",
                     )}
+                    style={
+                        swipe.visual
+                            ? drawerScrimStyle(swipe.visual)
+                            : undefined
+                    }
                     onClick={closeDrawer}
                     aria-label="Close navigation"
                 />
                 <div
+                    ref={panelRef}
+                    onPointerDown={(event) =>
+                        swipe.onPointerDown(event, "panel")
+                    }
+                    style={
+                        swipe.visual
+                            ? drawerPanelStyle("left", swipe.visual)
+                            : undefined
+                    }
                     className={cn(
                         "absolute inset-y-0 left-0 flex w-[clamp(14.5rem,76vw,17rem)] transform-gpu flex-col overflow-hidden bg-app-bg transition-transform ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform",
-                        "duration-[420ms]",
+                        "duration-[420ms] motion-reduce:duration-0",
                         isDrawerOpen ? "translate-x-0" : "-translate-x-full",
                     )}
                 >

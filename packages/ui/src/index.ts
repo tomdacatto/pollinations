@@ -129,6 +129,12 @@ export {
     periodFromDate,
     periodToWindow,
 } from "./lib/period.ts";
+export {
+    DRAWER_EDGE_PX,
+    drawerPanelStyle,
+    drawerScrimStyle,
+    useDrawerSwipe,
+} from "./lib/use-drawer-swipe.ts";
 export { useScrollLock } from "./lib/use-scroll-lock.ts";
 export { BrandMark, type BrandMarkProps } from "./primitives/BrandMark.tsx";
 export {

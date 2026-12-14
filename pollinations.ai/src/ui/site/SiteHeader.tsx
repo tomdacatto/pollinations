@@ -273,6 +273,8 @@ export function SiteHeader() {
                             ariaLabel="Site navigation"
                             side="right"
                             contentClassName="w-[min(18.75rem,78vw)]"
+                            // The menu button hides at 880px.
+                            swipe="(max-width: 879px)"
                         >
                             <div className="flex min-h-0 flex-1 flex-col gap-3 p-3.5">
                                 {/* Polli and the name, as on Enter. No close
