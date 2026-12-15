@@ -259,7 +259,9 @@ describe("gen worker routing", () => {
         expect(response.headers.get("X-Robots-Tag")).toBeNull();
 
         const html = await response.text();
-        expect(html).toContain("<title>Docs | pollinations.ai</title>");
+        expect(html).toContain(
+            "<title>AI API Docs for Images, Text, Video and Audio | pollinations.ai</title>",
+        );
         expect(html).toContain('http-equiv="refresh" content="0;url=/docs"');
         expect(html).toContain(
             'property="og:image" content="https://staging.gen.pollinations.ai/og-image.png"',
@@ -342,7 +344,7 @@ describe("gen worker routing", () => {
             icons: { src: string; purpose?: string }[];
         };
         expect(manifest).toMatchObject({
-            name: "Docs | pollinations.ai",
+            name: "AI API Docs for Images, Text, Video and Audio | pollinations.ai",
             short_name: "Docs",
             start_url: "/docs",
         });
@@ -464,10 +466,7 @@ describe("gen worker routing", () => {
 
     it.each([
         ["https://gen.pollinations.ai", "https://enter.pollinations.ai"],
-        [
-            "https://staging.gen.pollinations.ai",
-            "https://staging.enter.pollinations.ai",
-        ],
+        ["https://gen.pollinations.dev", "https://enter.pollinations.dev"],
         [
             "https://dev.gen.pollinations.ai",
             "https://dev.enter.pollinations.ai",
@@ -908,6 +907,32 @@ describe("gen worker routing", () => {
             envWithEnter(),
         );
         expect(await retrieved.json()).toMatchObject({ paid_only: true });
+    });
+
+    it("marks flat-rate billing on the OpenAI-compatible model list", async () => {
+        const response = await fetchWorker("/v1/models", envWithEnter());
+        const models = (await response.json()) as {
+            data: { id: string; flat_rate?: boolean }[];
+        };
+        // Flat-rate services bill per request, not per token; the richer
+        // `/models` listing already exposes this and callers picking between
+        // per-token and per-request pricing need it on this endpoint too.
+        const flatRateModel = models.data.find(
+            (model) => model.id === "google/lyria-3.5",
+        );
+        expect(flatRateModel?.flat_rate).toBe(true);
+        // Token-billed models omit the flag entirely.
+        const tokenModel = models.data.find(
+            (model) => model.id === "openai/gpt-5-nano",
+        );
+        expect(tokenModel).toBeDefined();
+        expect(tokenModel).not.toHaveProperty("flat_rate");
+
+        const retrieved = await fetchWorker(
+            "/v1/models/google/lyria-3.5",
+            envWithEnter(),
+        );
+        expect(await retrieved.json()).toMatchObject({ flat_rate: true });
     });
 
     it.each(["/models", "/audio/models"] as const)(
