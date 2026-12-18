@@ -3,15 +3,18 @@ import {
     IMAGE_SERVICES,
     type ImageModelName,
 } from "@shared/registry/image.ts";
+import { mediaInputs } from "@shared/registry/media-inputs.ts";
 import {
     ASPECT_RATIOS,
     durationError,
     type ModelDefinition,
     type PricingInput,
+    VIDEO_TASK_TYPES,
 } from "@shared/registry/registry.ts";
 import { validateUserMediaUrl } from "@shared/user-media-url.ts";
 import { z } from "zod";
 import { normalizeSeed, parseBooleanLike, SENTINEL_SEED } from "@/util.ts";
+import { DATA_URI_PATTERN } from "../userImage.ts";
 import { getDefaultSideLength } from "./models.js";
 
 const allowedModels = Object.keys(IMAGE_SERVICES) as [
@@ -67,9 +70,6 @@ const referenceUrl = z.string().superRefine((value, ctx) => {
 });
 
 const referenceUrls = z.preprocess(parseReferenceUrls, z.array(referenceUrl));
-
-const DATA_URI_PATTERN =
-    /^data:[a-z0-9.+-]+\/[a-z0-9.+-]+(?:;[a-z0-9.+-]+=[^;,\s]+)*;base64,[A-Za-z0-9+/=\s]+$/i;
 
 function isValidImageInput(value: string): boolean {
     if (DATA_URI_PATTERN.test(value)) return true;
@@ -150,6 +150,7 @@ export const ImageParamsSchema = z
             .enum(["1k", "2k", "360p", "480p", "720p", "768p", "1080p", "4k"])
             .optional(),
         aspectRatio: z.enum(ASPECT_RATIOS).optional(),
+        task_type: z.enum(VIDEO_TASK_TYPES).optional(),
         // Unset when omitted, so each model applies its own audio default.
         audio: sanitizedBoolean.optional().catch(undefined),
     })
@@ -303,9 +304,22 @@ export const ImageParamsSchema = z
                 }
             }
         }
-        if (
+        const capabilities = definition.videoCapabilities;
+        if (capabilities?.includes("start_frame")) {
+            if (
+                data.image.length > 2 ||
+                (data.image.length > 1 && !capabilities.includes("end_frame"))
+            ) {
+                ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: ["image"],
+                    message: capabilities.includes("end_frame")
+                        ? `${data.model} accepts one start frame and one end frame.`
+                        : `${data.model} accepts only a start frame.`,
+                });
+            }
+        } else if (
             definition.maxReferenceImages !== undefined &&
-            data.image &&
             data.image.length > definition.maxReferenceImages
         ) {
             ctx.addIssue({
@@ -315,37 +329,44 @@ export const ImageParamsSchema = z
             });
         }
         const references = [
-            {
-                field: "reference_images" as const,
-                values: data.reference_images ?? [],
-                capability: "reference_images" as const,
-            },
-            {
-                field: "reference_videos" as const,
-                values: data.reference_videos ?? [],
-                capability: "reference_videos" as const,
-            },
-            {
-                field: "reference_audios" as const,
-                values: data.reference_audios ?? [],
-                capability: "reference_audios" as const,
-            },
-        ];
-        if (
-            data.model === "black-forest-labs/flux-3.1-video" &&
-            data.image?.length &&
-            references.some(({ values }) => values.length > 0)
-        ) {
-            ctx.addIssue({
-                code: z.ZodIssueCode.custom,
-                path: ["image"],
-                message:
-                    "FLUX 3.1 Video cannot combine an opening frame with reference images, videos or audio.",
-            });
+            ["reference_images", definition.maxReferenceImages, "image"],
+            ["reference_videos", definition.maxReferenceVideos, "video"],
+            ["reference_audios", definition.maxReferenceAudios, "audio clip"],
+        ] as const;
+        let referenceCount = 0;
+        for (const [field, limit, label] of references) {
+            const count = data[field]?.length ?? 0;
+            if (!count) continue;
+            referenceCount += count;
+            if (!capabilities?.includes(field)) {
+                ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: [field],
+                    message: `${data.model} does not support ${field}.`,
+                });
+            } else if (limit !== undefined && count > limit) {
+                ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: [field],
+                    message: `${data.model} supports at most ${limit} reference ${label}${limit === 1 ? "" : "s"}.`,
+                });
+            }
+            if (
+                data.image.length &&
+                (definition.frameConflicts === "all" ||
+                    (definition.frameConflicts === "images" &&
+                        field === "reference_images"))
+            ) {
+                ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: ["image"],
+                    message: `${data.model} cannot combine image frames with ${field}.`,
+                });
+            }
         }
         if (
             data.model === "black-forest-labs/flux-3.1-video" &&
-            references.reduce((sum, { values }) => sum + values.length, 0) > 8
+            referenceCount > 8
         ) {
             ctx.addIssue({
                 code: z.ZodIssueCode.custom,
@@ -354,27 +375,17 @@ export const ImageParamsSchema = z
                     "FLUX 3.1 Video accepts at most 8 reference images, videos and audio clips in total.",
             });
         }
+        const framePairLimit = mediaInputs(data.model)?.maxFramePairSeconds;
         if (
-            data.model === "bytedance/seedance-2.5-flash" &&
-            data.image?.length &&
-            references.some(({ values }) => values.length > 0)
+            framePairLimit !== undefined &&
+            data.image.length > 1 &&
+            (data.duration ?? 0) > framePairLimit
         ) {
             ctx.addIssue({
                 code: z.ZodIssueCode.custom,
-                path: ["image"],
-                message:
-                    "Seedance Flash keyframes cannot be combined with reference images, videos or audio.",
+                path: ["duration"],
+                message: `${data.model} accepts at most ${framePairLimit} seconds with a start and end frame.`,
             });
-        }
-        for (const { field, values, capability } of references) {
-            if (values.length === 0) continue;
-            if (!definition.videoCapabilities?.includes(capability)) {
-                ctx.addIssue({
-                    code: z.ZodIssueCode.custom,
-                    path: [field],
-                    message: `${data.model} does not support ${field}.`,
-                });
-            }
         }
         if (
             data.model === "heygen/heygen-avatar-6" ||
@@ -403,6 +414,28 @@ export const ImageParamsSchema = z
                     path: ["duration"],
                     message:
                         "Avatar 6 duration is determined by the supplied audio.",
+                });
+            }
+        }
+        if (data.task_type) {
+            const task = data.task_type;
+            let issue: string | undefined;
+            if (!definition.videoTasks?.includes(task)) {
+                issue = `${data.model} does not support task_type=${task}.`;
+            } else if (task === "reference" && !referenceCount) {
+                issue =
+                    "task_type=reference needs reference_images, reference_videos or reference_audios.";
+            } else if (
+                (task === "edit" || task === "extend") &&
+                !data.reference_videos?.length
+            ) {
+                issue = `task_type=${task} needs the source video as the first reference_videos URL.`;
+            }
+            if (issue) {
+                ctx.addIssue({
+                    code: z.ZodIssueCode.custom,
+                    path: ["task_type"],
+                    message: issue,
                 });
             }
         }

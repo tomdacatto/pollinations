@@ -11,6 +11,7 @@ import {
     toReplicateUpstreamError,
 } from "../utils/replicateClient.ts";
 import type { TrackingData } from "../utils/trackingHeaders.ts";
+import { videoBody } from "../utils/videoBody.ts";
 
 // Logger
 const logOps = debug("pollinations:veo:ops");
@@ -67,7 +68,7 @@ export type StreamedVideoGenerationResult = Omit<
     "buffer"
 > & {
     stream: ReadableStream<Uint8Array>;
-    length: number;
+    length?: number;
 };
 
 interface VeoOperationResponse {
@@ -174,6 +175,7 @@ const generateVeoVideo = async (
             addWatermark: true,
             generateAudio: generateAudio,
             resolution: resolution,
+            seed: safeParams.seed,
         },
     };
 
@@ -235,7 +237,7 @@ export const callVeoAPI = (
 export async function callVeoReplicateAPI(
     prompt: string,
     params: ImageParams,
-): Promise<VideoGenerationResult> {
+): Promise<StreamedVideoGenerationResult> {
     const generateAudio = params.audio === true;
     try {
         const { output, videoOutputDurationSeconds } =
@@ -247,6 +249,7 @@ export async function callVeoReplicateAPI(
                     resolution: params.resolution ?? "720p",
                     aspect_ratio: veoAspectRatio(params),
                     generate_audio: generateAudio,
+                    seed: params.seed,
                     ...(params.image[0]
                         ? { image: await toDataUri(params.image[0]) }
                         : {}),
@@ -261,8 +264,7 @@ export async function callVeoReplicateAPI(
         const durationSeconds =
             videoOutputDurationSeconds ?? params.duration ?? 4;
         return {
-            buffer: Buffer.from(await response.arrayBuffer()),
-            mimeType: "video/mp4",
+            ...videoBody(response),
             durationSeconds,
             trackingData: {
                 actualModel: params.model,
