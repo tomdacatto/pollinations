@@ -725,6 +725,8 @@ function EconomicsShell({
                 }}
                 ariaLabel="Economics navigation"
                 contentClassName="md:hidden"
+                // The desktop rail takes over at `md` (768px).
+                swipe="(max-width: 767px)"
             >
                 <div className="flex shrink-0 items-center justify-between gap-3 border-b border-theme-text-strong/10 px-4 py-3 text-theme-text-strong">
                     <AppBrand appName="Economics" size="sm" />
